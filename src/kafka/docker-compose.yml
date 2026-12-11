@@ -1,0 +1,216 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Apache Kafka image
+    # (apache/kafka on Docker Hub),
+    # version-pinned to 4.4.0 for amd64
+    # and arm64 (verified from the
+    # Docker Hub API), not latest. The
+    # image is bundled unmodified.
+    # Apache Kafka is Apache-2.0
+    # licensed (upstream LICENSE bundled
+    # verbatim as upstream-LICENSE.txt)
+    # and Apache Kafka is a trademark of
+    # the Apache Software Foundation
+    # (see the .lang, disclosed in all
+    # 26 languages). This is the broker
+    # itself in single-node KRaft mode
+    # (broker and controller in one
+    # container, no ZooKeeper, no
+    # external database), not a web UI
+    # or exporter. Single node means no
+    # replication and no redundancy
+    # (verified live).
+    image: apache/kafka:4.4.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The app data folder's data/data
+    # subfolder is mounted at
+    # /var/lib/kafka/data and holds all
+    # topics and messages; data/config
+    # is mounted at /etc/kafka/secrets
+    # and holds advertised-host.txt, the
+    # generated password.txt and
+    # client.properties (both mode 600)
+    # and cluster-id.txt; data/shared is
+    # mounted at /mnt/shared/config so
+    # no anonymous volume is created. An
+    # empty folder is safe: first start
+    # formats the storage and generates
+    # the files (verified live).
+    # Privacy: topics, messages, config
+    # and the generated password stay in
+    # the app data folder, and deleting
+    # that folder deletes them. Keep
+    # data/data and data/config together
+    # in backups: the cluster id must
+    # match the formatted data on every
+    # restart (verified live).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data/data:/var/lib/kafka/data
+      - /Volume1/DockerAppData/__APP_ID__/data/config:/etc/kafka/secrets
+      - /Volume1/DockerAppData/__APP_ID__/data/shared:/mnt/shared/config
+    # Kafka client port only:
+    # <NAS>:18601 (9092 inside the
+    # container). There is no web
+    # interface; applications connect
+    # with Kafka clients or drivers. The
+    # KRaft controller port 9093 is not
+    # published, so this stays a single-
+    # node broker that cannot join a
+    # cluster. IMPORTANT first setup,
+    # verified live: Kafka tells clients
+    # which address to reconnect to
+    # (advertised.listeners), and the
+    # NAS address cannot be known when
+    # packaging, so before connecting
+    # LAN clients, edit
+    # data/config/advertised-host.txt in
+    # the app data folder, replace
+    # localhost with your NAS LAN IP
+    # address or hostname, and restart
+    # the app. Until then only clients
+    # on the NAS itself can connect.
+    # Authentication is SASL/PLAIN over
+    # an unencrypted connection: there
+    # is no default or fixed password;
+    # the entrypoint wrapper generates a
+    # random password for user kafka on
+    # first start into
+    # data/config/password.txt (mode
+    # 600) with a ready
+    # client.properties beside it, and
+    # unauthenticated clients are
+    # refused (verified live). Anyone
+    # with that password has full read,
+    # write and delete access, so keep
+    # it secret, use the broker only on
+    # a trusted LAN and never expose
+    # port 18601 to the internet (see
+    # the .lang, disclosed in all 26
+    # languages). Topics are not auto-
+    # created; create them with an admin
+    # client. Messages are retained for
+    # up to 7 days and 1 GB per
+    # partition by default so a topic
+    # cannot fill the NAS unnoticed.
+    ports:
+      - "18601:9092"
+    # No secret is written in this file:
+    # the wrapper below generates the
+    # password and cluster id into the
+    # app data folder and passes them to
+    # the broker at start. Third-party
+    # API disclosure: the broker
+    # contacts no external service and
+    # sends no analytics or telemetry;
+    # it only serves clients you connect
+    # (verified live: no external
+    # connection in the logs). The Java
+    # heap is capped at 512 MB, which is
+    # enough for a single-node home
+    # broker (verified live); total
+    # memory use is higher than the heap
+    # alone. LD_LIBRARY_PATH lets the
+    # JVM launcher find its own library
+    # even where /proc is unavailable
+    # (verified live).
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - LD_LIBRARY_PATH=/opt/java/openjdk/lib
+      - KAFKA_NODE_ID=1
+      - KAFKA_PROCESS_ROLES=broker,controller
+      - KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
+      - KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:SASL_PLAINTEXT
+      - KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093
+      - KAFKA_LOG_DIRS=/var/lib/kafka/data
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS=1
+      - KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1
+      - KAFKA_TRANSACTION_STATE_LOG_NUM_PARTITIONS=1
+      - KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR=1
+      - KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=false
+      - KAFKA_LOG_RETENTION_HOURS=168
+      - KAFKA_LOG_RETENTION_BYTES=1073741824
+      - KAFKA_LOG_SEGMENT_BYTES=104857600
+      - KAFKA_HEAP_OPTS=-Xmx512M -Xms512M
+      - KAFKA_SASL_ENABLED_MECHANISMS=PLAIN
+    # user: "1000:1000" is the image's
+    # own unprivileged appuser; the
+    # broker never runs as root. The
+    # entrypoint wrapper only prepares
+    # the app data files described above
+    # (advertised host, generated
+    # password and cluster id,
+    # client.properties), exports them
+    # for the broker, and then runs the
+    # image's own entrypoint and start
+    # script unmodified.
+    user: "1000:1000"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /var/lib/kafka/data /etc/kafka/secrets /mnt/shared/config
+        cd /etc/kafka/secrets
+        if [ ! -s advertised-host.txt ]; then
+          printf '%s\n' '# Replace localhost below with your NAS LAN IP address or hostname,' '# then restart the app. Kafka tells clients to reconnect to this' '# address on port 18601; until you change it, only clients on the' '# NAS itself can connect.' 'localhost' > advertised-host.txt
+        fi
+        KAFKA_HOST=$(grep -v '^#' advertised-host.txt | head -n 1 | tr -d ' \t\r')
+        case "$KAFKA_HOST" in ''|*[!A-Za-z0-9._-]*) KAFKA_HOST=localhost ;; esac
+        KAFKA_ADVERTISED_LISTENERS="PLAINTEXT://$KAFKA_HOST:18601"
+        export KAFKA_ADVERTISED_LISTENERS
+        if [ ! -s cluster-id.txt ]; then
+          if [ -f /var/lib/kafka/data/meta.properties ]; then
+            grep '^cluster.id=' /var/lib/kafka/data/meta.properties | head -n 1 | cut -d= -f2 > cluster-id.txt
+          fi
+          if [ ! -s cluster-id.txt ]; then
+            head -c 16 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' > cluster-id.txt
+            echo >> cluster-id.txt
+          fi
+        fi
+        CLUSTER_ID=$(head -n 1 cluster-id.txt | tr -d ' \t\r')
+        export CLUSTER_ID
+        if [ ! -s password.txt ]; then
+          od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > password.txt
+          echo >> password.txt
+        fi
+        KAFKA_PW=$(head -n 1 password.txt | tr -d ' \t\r')
+        printf '%s\n' 'security.protocol=SASL_PLAINTEXT' 'sasl.mechanism=PLAIN' "sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username=\"kafka\" password=\"$KAFKA_PW\";" > client.properties
+        chmod 600 password.txt client.properties cluster-id.txt
+        KAFKA_LISTENER_NAME_PLAINTEXT_PLAIN_SASL_JAAS_CONFIG="org.apache.kafka.common.security.plain.PlainLoginModule required username=\"kafka\" password=\"$KAFKA_PW\" user_kafka=\"$KAFKA_PW\";"
+        export KAFKA_LISTENER_NAME_PLAINTEXT_PLAIN_SASL_JAAS_CONFIG
+        exec /__cacert_entrypoint.sh /etc/kafka/docker/run
+    # Healthcheck: the client port must
+    # accept a TCP connection on
+    # loopback, probed with bash
+    # /dev/tcp (the image ships bash but
+    # no curl, wget or nc; verified
+    # live: exit 0 against the running
+    # broker, exit 1 against a wrong
+    # port). The port only accepts
+    # connections once the broker has
+    # finished starting and been
+    # unfenced (verified live). A full
+    # kafka-topics probe would start a
+    # second JVM on every check
+    # (measured about 4 seconds), so the
+    # light TCP probe is used instead.
+    # The broker answers within about 10
+    # seconds of start (verified live).
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9092'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18601
+    protocol: http
